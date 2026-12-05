@@ -8,12 +8,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
-import 'video_player_instance_messages.g.dart';
-import 'video_player_plugin_messages.g.dart';
+import 'messages.g.dart' hide videoEvents;
+import 'messages.g.dart' as pigeon show videoEvents;
 
 /// The non-test implementation of `_apiProvider`.
 VideoPlayerInstanceApi _productionApiProvider(int playerId) {
   return VideoPlayerInstanceApi(messageChannelSuffix: playerId.toString());
+}
+
+/// The non-test implementation of `_videoEventStreamProvider`.
+Stream<PlatformVideoEvent> _productionVideoEventStreamProvider(String streamIdentifier) {
+  return pigeon.videoEvents(instanceName: streamIdentifier);
 }
 
 /// An iOS implementation of [VideoPlayerPlatform] that uses the
@@ -22,15 +27,20 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
   /// Creates a new AVFoundation-based video player implementation instance.
   AVFoundationVideoPlayer({
     @visibleForTesting AVFoundationVideoPlayerApi? pluginApi,
+    @visibleForTesting VideoPlayerInstanceApi Function(int playerId)? playerApiProvider,
     @visibleForTesting
-    VideoPlayerInstanceApi Function(int playerId)? playerApiProvider,
+    Stream<PlatformVideoEvent> Function(String streamIdentifier)? videoEventStreamProvider,
   }) : _api = pluginApi ?? AVFoundationVideoPlayerApi(),
-       _playerApiProvider = playerApiProvider ?? _productionApiProvider;
+       _playerApiProvider = playerApiProvider ?? _productionApiProvider,
+       _videoEventStreamProvider = videoEventStreamProvider ?? _productionVideoEventStreamProvider;
 
   final AVFoundationVideoPlayerApi _api;
   // A method to create VideoPlayerInstanceApi instances, which can be
   // overridden for testing.
   final VideoPlayerInstanceApi Function(int mapId) _playerApiProvider;
+  // A method to create video event stream instances, which can be
+  // overridden for testing.
+  final Stream<PlatformVideoEvent> Function(String streamIdentifier) _videoEventStreamProvider;
 
   final Map<int, _PlayerInstance> _players = <int, _PlayerInstance>{};
 
@@ -72,9 +82,7 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
       case DataSourceType.asset:
         final String? asset = dataSource.asset;
         if (asset == null) {
-          throw ArgumentError(
-            '"asset" must be non-null for an asset data source',
-          );
+          throw ArgumentError('"asset" must be non-null for an asset data source');
         }
         uri = await _api.getAssetUrl(asset, dataSource.package);
         if (uri == null) {
@@ -93,18 +101,13 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
     if (uri == null) {
       throw ArgumentError('Unable to construct a video asset from $options');
     }
-    final pigeonCreationOptions = CreationOptions(
-      uri: uri,
-      httpHeaders: dataSource.httpHeaders,
-    );
+    final pigeonCreationOptions = CreationOptions(uri: uri, httpHeaders: dataSource.httpHeaders);
 
     final int playerId;
     final VideoPlayerViewState state;
     switch (viewType) {
       case VideoViewType.textureView:
-        final TexturePlayerIds ids = await _api.createForTextureView(
-          pigeonCreationOptions,
-        );
+        final TexturePlayerIds ids = await _api.createForTextureView(pigeonCreationOptions);
         playerId = ids.playerId;
         state = VideoPlayerTextureViewState(textureId: ids.textureId);
       case VideoViewType.platformView:
@@ -124,10 +127,7 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
       return _PlayerInstance(
         _playerApiProvider(playerId),
         viewState,
-        eventChannel: EventChannel(
-          // This must match the channel name used in FVPVideoPlayerPlugin.m.
-          'flutter.dev/videoPlayer/videoEvents$playerId',
-        ),
+        videoEventStream: _videoEventStreamProvider(playerId.toString()),
       );
     });
   }
@@ -190,6 +190,15 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
   }
 
   @override
+  Future<void> setPreventsDisplaySleepDuringVideoPlayback(
+    int playerId,
+    bool preventsDisplaySleepDuringVideoPlayback,
+  ) {
+    return _playerWith(id: playerId)
+        .setPreventsDisplaySleepDuringVideoPlayback(preventsDisplaySleepDuringVideoPlayback);
+  }
+
+  @override
   Future<bool> isPictureInPictureSupported() {
     return _api.isPictureInPictureSupported();
   }
@@ -199,16 +208,12 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
     required int playerId,
     required bool enableStartPictureInPictureAutomaticallyFromInline,
   }) {
-    return _playerWith(id: playerId).setAutomaticallyStartPictureInPicture(
-      enableStartPictureInPictureAutomaticallyFromInline,
-    );
+    return _playerWith(id: playerId)
+        .setAutomaticallyStartPictureInPicture(enableStartPictureInPictureAutomaticallyFromInline);
   }
 
   @override
-  Future<void> setPictureInPictureOverlayRect({
-    required int playerId,
-    required Rect rect,
-  }) {
+  Future<void> setPictureInPictureOverlayRect({required int playerId, required Rect rect}) {
     return _playerWith(id: playerId).setPictureInPictureOverlayRect(rect);
   }
 
@@ -224,9 +229,8 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
 
   @override
   Future<List<VideoAudioTrack>> getAudioTracks(int playerId) async {
-    final List<MediaSelectionAudioTrackData> nativeData = await _playerWith(
-      id: playerId,
-    ).getAudioTracks();
+    final List<MediaSelectionAudioTrackData> nativeData = await _playerWith(id: playerId)
+        .getAudioTracks();
     final tracks = <VideoAudioTrack>[];
 
     for (final track in nativeData) {
@@ -257,6 +261,84 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
   }
 
   @override
+  Future<List<VideoTrack>> getVideoTracks(int playerId) async {
+    final NativeVideoTrackData nativeData = await _playerWith(id: playerId).getVideoTracks();
+    final tracks = <VideoTrack>[];
+
+    // Convert HLS variant tracks (iOS 15+)
+    if (nativeData.mediaSelectionTracks != null) {
+      for (final MediaSelectionVideoTrackData track in nativeData.mediaSelectionTracks!) {
+        // Use bitrate as the track ID for HLS variants
+        final trackId = 'variant_${track.bitrate ?? track.variantIndex}';
+        // Generate label from resolution if not provided
+        final String? label =
+            track.label ??
+            (track.width != null && track.height != null ? '${track.height}p' : null);
+        tracks.add(
+          VideoTrack(
+            id: trackId,
+            isSelected: track.isSelected,
+            label: label,
+            bitrate: track.bitrate,
+            width: track.width,
+            height: track.height,
+            frameRate: track.frameRate,
+            codec: track.codec,
+          ),
+        );
+      }
+    }
+
+    // Convert asset tracks (for regular videos)
+    if (nativeData.assetTracks != null) {
+      for (final AssetVideoTrackData track in nativeData.assetTracks!) {
+        final trackId = 'asset_${track.trackId}';
+        // Generate label from resolution if not provided
+        final String? label =
+            track.label ??
+            (track.width != null && track.height != null ? '${track.height}p' : null);
+        tracks.add(
+          VideoTrack(
+            id: trackId,
+            isSelected: track.isSelected,
+            label: label,
+            width: track.width,
+            height: track.height,
+            frameRate: track.frameRate,
+            codec: track.codec,
+          ),
+        );
+      }
+    }
+
+    return tracks;
+  }
+
+  @override
+  Future<void> selectVideoTrack(int playerId, VideoTrack? track) async {
+    if (track == null) {
+      // Auto quality - pass 0 to clear preferredPeakBitRate
+      await _playerWith(id: playerId).selectVideoTrack(0);
+      return;
+    }
+
+    // Use bitrate directly from the track for HLS quality selection
+    if (track.bitrate != null) {
+      await _playerWith(id: playerId).selectVideoTrack(track.bitrate!);
+      return;
+    }
+
+    // For asset tracks without bitrate, we can't really select them differently
+    // Just ignore the selection for non-HLS content
+  }
+
+  @override
+  bool isVideoTrackSupportAvailable() {
+    // iOS with AVFoundation supports video track selection
+    return true;
+  }
+
+  @override
   Widget buildView(int playerId) {
     return buildViewWithOptions(VideoViewOptions(playerId: playerId));
   }
@@ -267,9 +349,7 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
     final VideoPlayerViewState viewState = _playerWith(id: playerId).viewState;
 
     return switch (viewState) {
-      VideoPlayerTextureViewState(:final int textureId) => Texture(
-        textureId: textureId,
-      ),
+      VideoPlayerTextureViewState(:final int textureId) => Texture(textureId: textureId),
       VideoPlayerPlatformViewState() => _buildPlatformView(playerId),
     };
   }
@@ -296,15 +376,11 @@ class AVFoundationVideoPlayer extends VideoPlayerPlatform {
 /// An instance of a video player, corresponding to a single player ID in
 /// [AVFoundationVideoPlayer].
 class _PlayerInstance {
-  _PlayerInstance(
-    this._api,
-    this.viewState, {
-    required EventChannel eventChannel,
-  }) : _eventChannel = eventChannel;
+  _PlayerInstance(this._api, this.viewState, {required this._videoEventStream});
 
   final VideoPlayerInstanceApi _api;
   final VideoPlayerViewState viewState;
-  final EventChannel _eventChannel;
+  final Stream<PlatformVideoEvent> _videoEventStream;
   final StreamController<VideoEvent> _eventStreamController =
       StreamController<VideoEvent>.broadcast();
   StreamSubscription<dynamic>? _eventSubscription;
@@ -318,6 +394,10 @@ class _PlayerInstance {
   Future<void> setVolume(double volume) => _api.setVolume(volume);
 
   Future<void> setPlaybackSpeed(double speed) => _api.setPlaybackSpeed(speed);
+
+  Future<void> setPreventsDisplaySleepDuringVideoPlayback(
+    bool preventsDisplaySleepDuringVideoPlayback,
+  ) => _api.setPreventsDisplaySleepDuringVideoPlayback(preventsDisplaySleepDuringVideoPlayback);
 
   Future<void> seekTo(Duration position) {
     return _api.seekTo(position.inMilliseconds);
@@ -336,31 +416,28 @@ class _PlayerInstance {
     return offset < 0 ? null : Duration(milliseconds: offset);
   }
 
-  Future<List<MediaSelectionAudioTrackData>> getAudioTracks() =>
-      _api.getAudioTracks();
+  Future<List<MediaSelectionAudioTrackData>> getAudioTracks() => _api.getAudioTracks();
 
-  Future<void> selectAudioTrack(int trackIndex) =>
-      _api.selectAudioTrack(trackIndex);
+  Future<void> selectAudioTrack(int trackIndex) => _api.selectAudioTrack(trackIndex);
 
   Future<void> setAutomaticallyStartPictureInPicture(bool enable) =>
       _api.setAutomaticallyStartPictureInPicture(enable);
 
-  Future<void> setPictureInPictureOverlayRect(Rect rect) =>
-      _api.setPictureInPictureOverlayRect(
-        PictureInPictureOverlayRect(
-          top: rect.top,
-          left: rect.left,
-          width: rect.width,
-          height: rect.height,
-        ),
-      );
+  Future<void> setPictureInPictureOverlayRect(Rect rect) => _api.setPictureInPictureOverlayRect(
+    PictureInPictureOverlayRect(
+      top: rect.top,
+      left: rect.left,
+      width: rect.width,
+      height: rect.height,
+    ),
+  );
 
   Future<void> startPictureInPicture() => _api.startPictureInPicture();
 
   Future<void> stopPictureInPicture() => _api.stopPictureInPicture();
 
   Stream<VideoEvent> get videoEvents {
-    _eventSubscription ??= _eventChannel.receiveBroadcastStream().listen(
+    _eventSubscription ??= _videoEventStream.listen(
       _onStreamEvent,
       onError: (Object e) {
         _eventStreamController.addError(e);
@@ -370,54 +447,56 @@ class _PlayerInstance {
     return _eventStreamController.stream;
   }
 
+  Future<NativeVideoTrackData> getVideoTracks() {
+    return _api.getVideoTracks();
+  }
+
+  Future<void> selectVideoTrack(int bitrate) {
+    return _api.selectVideoTrack(bitrate);
+  }
+
   Future<void> dispose() async {
     await _eventSubscription?.cancel();
     unawaited(_eventStreamController.close());
     await _api.dispose();
   }
 
-  void _onStreamEvent(dynamic event) {
-    final map = event as Map<dynamic, dynamic>;
-    // The strings here must all match the strings in FVPEventBridge.m.
-    _eventStreamController.add(switch (map['event']) {
-      'initialized' => VideoEvent(
-        eventType: VideoEventType.initialized,
-        duration: Duration(milliseconds: map['duration'] as int),
-        size: Size(
-          (map['width'] as num?)?.toDouble() ?? 0.0,
-          (map['height'] as num?)?.toDouble() ?? 0.0,
+  void _onStreamEvent(PlatformVideoEvent event) {
+    _eventStreamController.add(switch (event) {
+      InitializationEvent(
+        :final int durationMilliseconds,
+        :final double width,
+        :final double height,
+      ) =>
+        VideoEvent(
+          eventType: VideoEventType.initialized,
+          duration: Duration(milliseconds: durationMilliseconds),
+          size: Size(width, height),
         ),
-      ),
-      'completed' => VideoEvent(eventType: VideoEventType.completed),
-      'bufferingUpdate' => VideoEvent(
-        buffered: (map['values'] as List<dynamic>)
-            .map<DurationRange>(_toDurationRange)
-            .toList(),
+      PlaybackCompleteEvent() => VideoEvent(eventType: VideoEventType.completed),
+      BufferingUpdateEvent(:final List<PlatformDurationRange> bufferedRanges) => VideoEvent(
+        buffered: bufferedRanges.map<DurationRange>(_toDurationRange).toList(),
         eventType: VideoEventType.bufferingUpdate,
       ),
-      'bufferingStart' => VideoEvent(eventType: VideoEventType.bufferingStart),
-      'bufferingEnd' => VideoEvent(eventType: VideoEventType.bufferingEnd),
-      'isPlayingStateUpdate' => VideoEvent(
+      BufferingStartEvent() => VideoEvent(eventType: VideoEventType.bufferingStart),
+      BufferingEndEvent() => VideoEvent(eventType: VideoEventType.bufferingEnd),
+      IsPlayingStateEvent(:final bool isPlaying) => VideoEvent(
         eventType: VideoEventType.isPlayingStateUpdate,
-        isPlaying: map['isPlaying'] as bool,
+        isPlaying: isPlaying,
       ),
-      'startingPictureInPicture' => VideoEvent(
+      PictureInPictureStartedEvent() => VideoEvent(
         eventType: VideoEventType.startingPictureInPicture,
       ),
-      'stoppedPictureInPicture' => VideoEvent(
+      PictureInPictureStoppedEvent() => VideoEvent(
         eventType: VideoEventType.stoppedPictureInPicture,
       ),
-      _ => VideoEvent(eventType: VideoEventType.unknown),
     });
   }
 
-  DurationRange _toDurationRange(dynamic value) {
-    final pair = value as List<dynamic>;
-    final startMilliseconds = pair[0] as int;
-    final durationMilliseconds = pair[1] as int;
+  DurationRange _toDurationRange(PlatformDurationRange range) {
     return DurationRange(
-      Duration(milliseconds: startMilliseconds),
-      Duration(milliseconds: startMilliseconds + durationMilliseconds),
+      Duration(milliseconds: range.startMilliseconds),
+      Duration(milliseconds: range.startMilliseconds + range.durationMilliseconds),
     );
   }
 }

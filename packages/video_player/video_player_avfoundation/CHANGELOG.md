@@ -1,3 +1,65 @@
+## NEXT (fork)
+
+* Adds picture in picture: `startPictureInPicture`, `stopPictureInPicture`,
+  `setPictureInPictureOverlayRect`, `setAutomaticallyStartPictureInPicture` and
+  `isPictureInPictureSupported`, with start and stop events. A start waits briefly for iOS to allow
+  picture in picture, sends the "started" event only once iOS confirms it (instead of before
+  trying), sends "stopped" if the start fails, and returns a `pip_unavailable` error where picture
+  in picture is not supported.
+* Restores full video quality after picture in picture ends or fails to start (including where PiP
+  is not supported). The PiP player layer kept the size of the inline video, and AVPlayer limits the
+  quality it streams to the size of its visible layers, so the rest of the video (fullscreen
+  included) played at a low quality.
+* Adds `getDuration` and `getLiveOffset`. A live stream reports the end of its seekable window as
+  its duration, including in the initialization event, instead of an indefinite duration.
+
+## 2.12.6
+
+* Fixes a deprecation warning when building with a macOS 14 or later deployment target.
+
+## 2.12.5
+
+* Converts remaining Objective-C code to Swift.
+
+## 2.12.4
+
+* Converts internal event channel implementation to Swift.
+
+## 2.12.3
+
+* Fixes a potential crash when a player is disposed while an async method is in progress.
+
+## 2.12.2
+
+* Converts native player implementation to Swift.
+* Updates minimum supported SDK version to Flutter 3.47/Dart 3.13.
+
+## 2.12.1
+
+* Fixes a crash when a video track reports a zero `minFrameDuration`.
+* Updates minimum supported SDK version to Flutter 3.41/Dart 3.11.
+
+## 2.12.0
+
+* Routes video over AirPlay when an external screen is active, by setting
+  `usesExternalPlaybackWhileExternalScreenIsActive` on the `AVPlayer`. Selecting
+  an AirPlay route previously moved only the audio, leaving the video on the
+  device while the receiver showed a mirrored screen.
+
+## 2.11.1
+
+* Updates pigeon dev_dependency to ^27.3.2 for analyzer 14 compatibility.
+
+## 2.11.0
+
+* Implements `setPreventsDisplaySleepDuringVideoPlayback` using
+  `AVPlayer.preventsDisplaySleepDuringVideoPlayback`.
+
+## 2.10.0
+
+* Implements `getVideoTracks()` and `selectVideoTrack()` methods for video track (quality) selection using AVFoundation.
+* Video track selection requires iOS 15+ / macOS 12+ for HLS streams.
+
 ## 2.9.7
 
 * Forces tone-mapping to SDR on iOS to prevent washed-out HDR video playback.
