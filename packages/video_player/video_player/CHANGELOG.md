@@ -1,5 +1,39 @@
-## NEXT
+## NEXT (fork)
 
+* Adds picture in picture: `isPictureInPictureSupported()`, `startPictureInPicture()`,
+  `stopPictureInPicture()`, `setPictureInPictureOverlayRect()`,
+  `setAutomaticallyStartPictureInPicture()` and `VideoPlayerValue.isPictureInPictureActive`.
+  The controller keeps playing when the app goes to the background while picture in picture is
+  active.
+* Adds live stream support: `VideoPlayerValue.isLive` and `VideoPlayerValue.liveOffset`, and the
+  `liveOffset` getter. On a live stream the position is not clamped to the duration, reaching the
+  duration does not mark the video completed, and `play()` does not rewind to the start.
+* Re-reads the duration while playing, so a live stream's growing duration (and one that is only
+  known once playback starts) is picked up. It is read with the live offset once a second, and
+  right after play and seek, not on every 100 ms position update.
+
+## 2.14.1
+
+* Fixes late position updates after a controller is disposed.
+* Updates the example app to Robolectric 4.17.
+* Updates minimum supported SDK version to Flutter 3.41/Dart 3.11.
+
+## 2.14.0
+
+* Adds video quality selection support for HLS/DASH adaptive streams via
+  `getVideoTracks()`, `selectVideoTrack()`, and
+  `isVideoTrackSupportAvailable()` methods.
+
+## 2.13.0
+
+* Adds `preventsDisplaySleepDuringVideoPlayback` to `VideoPlayerOptions` and
+  `VideoPlayerValue`, and `setPreventsDisplaySleepDuringVideoPlayback` to
+  `VideoPlayerController`, to control whether the display sleeps during playback
+  on iOS and macOS.
+
+## 2.12.0
+
+* Passes `backBufferDurationMs` from `VideoPlayerOptions` to the underlying platform interface.
 * Updates minimum supported SDK version to Flutter 3.38/Dart 3.10.
 
 ## 2.11.1

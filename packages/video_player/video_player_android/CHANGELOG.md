@@ -1,3 +1,57 @@
+## NEXT (fork)
+
+* Updates `androidx.media3` to 1.11.1.
+* Lowers the maximum video quality when the device cannot decode the stream in time: to 720p as
+  soon as a software video decoder is in use, and one step lower (720p, 480p, 360p) after repeated
+  dropped frames or audio underruns. Fixes crackling audio and voice running ahead of the picture
+  on low-end phones.
+* Enables decoder fallback, so a stream the hardware decoder cannot configure plays on the next
+  decoder instead of failing.
+* Adds picture in picture: entering it, starting it automatically when the app goes to the
+  background, a play/pause action in the PiP window, and start/stop events. The app's activity
+  must forward `onPictureInPictureModeChanged` to `VideoPlayerPlugin.onPictureInPictureModeChanged`.
+  The PiP window's aspect ratio is kept within what Android accepts (1:2.39 to 2.39:1), so a very
+  wide or tall video is letterboxed rather than crashing the app on Android 8–11 or keeping PiP from
+  starting on Android 12+.
+* Adds `getDuration` and `getLiveOffset`, for live streams whose duration grows while playing.
+
+## 2.13.0
+
+* Converts native implementation code to Kotlin.
+
+## 2.12.4
+
+* Fixes a minor native object leak when disposing a player instance.
+
+## 2.12.3
+
+* Updates Robolectric to 4.17 and adds the JVM arguments it requires for unit tests.
+* Updates minimum supported SDK version to Flutter 3.41/Dart 3.11.
+
+## 2.12.2
+
+* Fixes a [bug](https://github.com/flutter/flutter/issues/132934) where videos with a pixel aspect ratio other than 1.0 (anamorphic content) reported their coded size instead of their display size, causing them to be rendered stretched.
+
+## 2.12.1
+
+* Updates pigeon dev_dependency to ^27.3.2 for analyzer 14 compatibility.
+
+## 2.12.0
+
+* Fixes a [bug](https://github.com/flutter/flutter/issues/176575) where some videos report an incorrect duration when initialized without a video duration.
+
+## 2.11.0
+
+* Adds `backBufferDurationMs` to `CreationOptions` to configure ExoPlayer `DefaultLoadControl` back buffer duration.
+
+## 2.10.0
+
+* Implements `getVideoTracks()` and `selectVideoTrack()` methods for video track (quality) selection using ExoPlayer.
+
+## 2.9.7
+
+* Fixes a [bug](https://github.com/flutter/flutter/issues/184241) where the video freezes after returning from a full-screen transition on Android.
+
 ## 2.9.6
 
 * Migrates to Built-in Kotlin to support AGP 9.

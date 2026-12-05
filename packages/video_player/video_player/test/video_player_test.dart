@@ -11,16 +11,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart'
-    hide VideoAudioTrack;
+    hide VideoAudioTrack, VideoTrack;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart'
     as platform_interface
-    show VideoAudioTrack;
+    show VideoAudioTrack, VideoTrack;
 
 const String _localhost = 'https://127.0.0.1';
 final Uri _localhostUri = Uri.parse(_localhost);
 
-class FakeController extends ValueNotifier<VideoPlayerValue>
-    implements VideoPlayerController {
+class FakeController extends ValueNotifier<VideoPlayerValue> implements VideoPlayerController {
   FakeController() : super(const VideoPlayerValue(duration: Duration.zero));
 
   FakeController.value(super.value);
@@ -73,6 +72,9 @@ class FakeController extends ValueNotifier<VideoPlayerValue>
   Future<void> setLooping(bool looping) async {}
 
   @override
+  Future<void> setPreventsDisplaySleepDuringVideoPlayback(bool prevents) async {}
+
+  @override
   VideoFormat? get formatHint => null;
 
   @override
@@ -85,19 +87,21 @@ class FakeController extends ValueNotifier<VideoPlayerValue>
   void setCaptionOffset(Duration delay) {}
 
   @override
-  Future<void> setClosedCaptionFile(
-    Future<ClosedCaptionFile>? closedCaptionFile,
-  ) async {}
+  Future<void> setClosedCaptionFile(Future<ClosedCaptionFile>? closedCaptionFile) async {}
+
+  @override
+  Future<List<VideoTrack>> getVideoTracks() async => <VideoTrack>[];
+
+  @override
+  Future<void> selectVideoTrack(VideoTrack? track) async {}
+
+  @override
+  bool isVideoTrackSupportAvailable() => false;
 
   @override
   Future<List<VideoAudioTrack>> getAudioTracks() async {
     return <VideoAudioTrack>[
-      const VideoAudioTrack(
-        id: 'track_1',
-        label: 'English',
-        language: 'en',
-        isSelected: true,
-      ),
+      const VideoAudioTrack(id: 'track_1', label: 'English', language: 'en', isSelected: true),
       const VideoAudioTrack(
         id: 'track_2',
         label: 'Spanish',
@@ -131,10 +135,29 @@ class FakeController extends ValueNotifier<VideoPlayerValue>
   }
 
   String? selectedAudioTrackId;
+
+  @override
+  Future<Duration?> get liveOffset async => null;
+
+  @override
+  Future<bool> isPictureInPictureSupported() async => false;
+
+  @override
+  Future<void> setAutomaticallyStartPictureInPicture({
+    required bool enableStartPictureInPictureAutomaticallyFromInline,
+  }) async {}
+
+  @override
+  Future<void> setPictureInPictureOverlayRect({required Rect rect}) async {}
+
+  @override
+  Future<void> startPictureInPicture() async {}
+
+  @override
+  Future<void> stopPictureInPicture() async {}
 }
 
-Future<ClosedCaptionFile> _loadClosedCaption() async =>
-    _FakeClosedCaptionFile();
+Future<ClosedCaptionFile> _loadClosedCaption() async => _FakeClosedCaptionFile();
 
 class _FakeClosedCaptionFile extends ClosedCaptionFile {
   @override
@@ -225,13 +248,9 @@ void main() {
     required bool shouldPlayInBackground,
   }) {
     expect(controller.value.isPlaying, true);
-    WidgetsBinding.instance.handleAppLifecycleStateChanged(
-      AppLifecycleState.paused,
-    );
+    WidgetsBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     expect(controller.value.isPlaying, shouldPlayInBackground);
-    WidgetsBinding.instance.handleAppLifecycleStateChanged(
-      AppLifecycleState.resumed,
-    );
+    WidgetsBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     expect(controller.value.isPlaying, true);
   }
 
@@ -257,9 +276,7 @@ void main() {
     controller1.playerId = 101;
     await tester.pumpWidget(VideoPlayer(controller1));
     expect(
-      find.byWidgetPredicate(
-        (Widget widget) => widget is Texture && widget.textureId == 101,
-      ),
+      find.byWidgetPredicate((Widget widget) => widget is Texture && widget.textureId == 101),
       findsOneWidget,
     );
 
@@ -268,115 +285,90 @@ void main() {
     controller2.playerId = 102;
     await tester.pumpWidget(VideoPlayer(controller2));
     expect(
-      find.byWidgetPredicate(
-        (Widget widget) => widget is Texture && widget.textureId == 102,
-      ),
+      find.byWidgetPredicate((Widget widget) => widget is Texture && widget.textureId == 102),
       findsOneWidget,
     );
   });
 
-  testWidgets(
-    'VideoPlayer still listens for controller changes when reparented',
-    (WidgetTester tester) async {
-      final controller = FakeController();
-      addTearDown(controller.dispose);
-      final GlobalKey videoKey = GlobalKey();
-      final Widget videoPlayer = KeyedSubtree(
-        key: videoKey,
-        child: VideoPlayer(controller),
-      );
+  testWidgets('VideoPlayer still listens for controller changes when reparented', (
+    WidgetTester tester,
+  ) async {
+    final controller = FakeController();
+    addTearDown(controller.dispose);
+    final GlobalKey videoKey = GlobalKey();
+    final Widget videoPlayer = KeyedSubtree(key: videoKey, child: VideoPlayer(controller));
 
-      await tester.pumpWidget(videoPlayer);
-      expect(find.byType(Texture), findsNothing);
+    await tester.pumpWidget(videoPlayer);
+    expect(find.byType(Texture), findsNothing);
 
-      // The VideoPlayer is reparented in the widget tree, before the
-      // underlying player is initialized.
-      await tester.pumpWidget(SizedBox(child: videoPlayer));
-      controller.playerId = 321;
-      controller.value = controller.value.copyWith(
-        duration: const Duration(milliseconds: 100),
-        isInitialized: true,
-      );
+    // The VideoPlayer is reparented in the widget tree, before the
+    // underlying player is initialized.
+    await tester.pumpWidget(SizedBox(child: videoPlayer));
+    controller.playerId = 321;
+    controller.value = controller.value.copyWith(
+      duration: const Duration(milliseconds: 100),
+      isInitialized: true,
+    );
 
-      await tester.pump();
-      expect(
-        find.byWidgetPredicate(
-          (Widget widget) => widget is Texture && widget.textureId == 321,
-        ),
-        findsOneWidget,
-      );
-    },
-  );
+    await tester.pump();
+    expect(
+      find.byWidgetPredicate((Widget widget) => widget is Texture && widget.textureId == 321),
+      findsOneWidget,
+    );
+  });
 
-  testWidgets(
-    'VideoProgressIndicator still listens for controller changes after reparenting',
-    (WidgetTester tester) async {
-      final controller = FakeController();
-      addTearDown(controller.dispose);
-      final GlobalKey key = GlobalKey();
-      final Widget progressIndicator = VideoProgressIndicator(
-        key: key,
-        controller,
-        allowScrubbing: false,
-      );
+  testWidgets('VideoProgressIndicator still listens for controller changes after reparenting', (
+    WidgetTester tester,
+  ) async {
+    final controller = FakeController();
+    addTearDown(controller.dispose);
+    final GlobalKey key = GlobalKey();
+    final Widget progressIndicator = VideoProgressIndicator(
+      key: key,
+      controller,
+      allowScrubbing: false,
+    );
 
-      controller.value = controller.value.copyWith(
-        duration: const Duration(milliseconds: 100),
-        position: const Duration(milliseconds: 50),
-        isInitialized: true,
-      );
-      await tester.pumpWidget(MaterialApp(home: progressIndicator));
-      await tester.pump();
-      await tester.pumpWidget(
-        MaterialApp(home: SizedBox(child: progressIndicator)),
-      );
-      expect((key.currentContext! as Element).dirty, isFalse);
-      // Verify that changing value dirties the widget tree.
-      controller.value = controller.value.copyWith(
-        position: const Duration(milliseconds: 100),
-      );
-      expect((key.currentContext! as Element).dirty, isTrue);
-    },
-  );
+    controller.value = controller.value.copyWith(
+      duration: const Duration(milliseconds: 100),
+      position: const Duration(milliseconds: 50),
+      isInitialized: true,
+    );
+    await tester.pumpWidget(MaterialApp(home: progressIndicator));
+    await tester.pump();
+    await tester.pumpWidget(MaterialApp(home: SizedBox(child: progressIndicator)));
+    expect((key.currentContext! as Element).dirty, isFalse);
+    // Verify that changing value dirties the widget tree.
+    controller.value = controller.value.copyWith(position: const Duration(milliseconds: 100));
+    expect((key.currentContext! as Element).dirty, isTrue);
+  });
 
   testWidgets('VideoPlayer does not crash after loading 0-duration videos', (
     WidgetTester tester,
   ) async {
     final controller = FakeController();
     addTearDown(controller.dispose);
-    controller.value = controller.value.copyWith(
-      duration: Duration.zero,
-      isInitialized: true,
-    );
+    controller.value = controller.value.copyWith(duration: Duration.zero, isInitialized: true);
     await tester.pumpWidget(
-      MaterialApp(
-        home: VideoProgressIndicator(controller, allowScrubbing: false),
-      ),
+      MaterialApp(home: VideoProgressIndicator(controller, allowScrubbing: false)),
     );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('non-zero rotationCorrection value is used', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('non-zero rotationCorrection value is used', (WidgetTester tester) async {
     final controller = FakeController.value(
       const VideoPlayerValue(duration: Duration.zero, rotationCorrection: 180),
     );
     addTearDown(controller.dispose);
     controller.playerId = 1;
     await tester.pumpWidget(VideoPlayer(controller));
-    final actualRotationCorrection =
-        find.byType(RotatedBox).evaluate().single.widget as RotatedBox;
+    final actualRotationCorrection = find.byType(RotatedBox).evaluate().single.widget as RotatedBox;
     final int actualQuarterTurns = actualRotationCorrection.quarterTurns;
     expect(actualQuarterTurns, equals(2));
   });
 
-  testWidgets('no RotatedBox when rotationCorrection is zero', (
-    WidgetTester tester,
-  ) async {
-    final controller = FakeController.value(
-      const VideoPlayerValue(duration: Duration.zero),
-    );
+  testWidgets('no RotatedBox when rotationCorrection is zero', (WidgetTester tester) async {
+    final controller = FakeController.value(const VideoPlayerValue(duration: Duration.zero));
     addTearDown(controller.dispose);
     controller.playerId = 1;
     await tester.pumpWidget(VideoPlayer(controller));
@@ -386,9 +378,7 @@ void main() {
   group('ClosedCaption widget', () {
     testWidgets('uses a default text style', (WidgetTester tester) async {
       const text = 'foo';
-      await tester.pumpWidget(
-        const MaterialApp(home: ClosedCaption(text: text)),
-      );
+      await tester.pumpWidget(const MaterialApp(home: ClosedCaption(text: text)));
 
       final Text textWidget = tester.widget<Text>(find.text(text));
       expect(textWidget.style!.fontSize, 36.0);
@@ -419,9 +409,7 @@ void main() {
       expect(find.byType(Text), findsNothing);
     });
 
-    testWidgets('Passes text contrast ratio guidelines', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('Passes text contrast ratio guidelines', (WidgetTester tester) async {
       const text = 'foo';
       await tester.pumpWidget(
         const MaterialApp(
@@ -445,10 +433,7 @@ void main() {
 
         expect(fakeVideoPlayerPlatform.dataSources[0].uri, 'https://127.0.0.1');
         expect(fakeVideoPlayerPlatform.dataSources[0].formatHint, null);
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].httpHeaders,
-          <String, String>{},
-        );
+        expect(fakeVideoPlayerPlatform.dataSources[0].httpHeaders, <String, String>{});
       });
 
       test('network with hint', () async {
@@ -459,14 +444,8 @@ void main() {
         await controller.initialize();
 
         expect(fakeVideoPlayerPlatform.dataSources[0].uri, 'https://127.0.0.1');
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].formatHint,
-          VideoFormat.dash,
-        );
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].httpHeaders,
-          <String, String>{},
-        );
+        expect(fakeVideoPlayerPlatform.dataSources[0].formatHint, VideoFormat.dash);
+        expect(fakeVideoPlayerPlatform.dataSources[0].httpHeaders, <String, String>{});
       });
 
       test('network with some headers', () async {
@@ -478,25 +457,19 @@ void main() {
 
         expect(fakeVideoPlayerPlatform.dataSources[0].uri, 'https://127.0.0.1');
         expect(fakeVideoPlayerPlatform.dataSources[0].formatHint, null);
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].httpHeaders,
-          <String, String>{'Authorization': 'Bearer token'},
-        );
+        expect(fakeVideoPlayerPlatform.dataSources[0].httpHeaders, <String, String>{
+          'Authorization': 'Bearer token',
+        });
       });
     });
 
     group('initialize', () {
       test('started app lifecycle observing', () async {
-        final controller = VideoPlayerController.networkUrl(
-          Uri.parse('https://127.0.0.1'),
-        );
+        final controller = VideoPlayerController.networkUrl(Uri.parse('https://127.0.0.1'));
         addTearDown(controller.dispose);
         await controller.initialize();
         await controller.play();
-        verifyPlayStateRespondsToLifecycle(
-          controller,
-          shouldPlayInBackground: false,
-        );
+        verifyPlayStateRespondsToLifecycle(controller, shouldPlayInBackground: false);
       });
 
       test('asset', () async {
@@ -508,18 +481,13 @@ void main() {
       });
 
       test('network url', () async {
-        final controller = VideoPlayerController.networkUrl(
-          Uri.parse('https://127.0.0.1'),
-        );
+        final controller = VideoPlayerController.networkUrl(Uri.parse('https://127.0.0.1'));
         addTearDown(controller.dispose);
         await controller.initialize();
 
         expect(fakeVideoPlayerPlatform.dataSources[0].uri, 'https://127.0.0.1');
         expect(fakeVideoPlayerPlatform.dataSources[0].formatHint, null);
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].httpHeaders,
-          <String, String>{},
-        );
+        expect(fakeVideoPlayerPlatform.dataSources[0].httpHeaders, <String, String>{});
       });
 
       test('network url with hint', () async {
@@ -531,14 +499,8 @@ void main() {
         await controller.initialize();
 
         expect(fakeVideoPlayerPlatform.dataSources[0].uri, 'https://127.0.0.1');
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].formatHint,
-          VideoFormat.dash,
-        );
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].httpHeaders,
-          <String, String>{},
-        );
+        expect(fakeVideoPlayerPlatform.dataSources[0].formatHint, VideoFormat.dash);
+        expect(fakeVideoPlayerPlatform.dataSources[0].httpHeaders, <String, String>{});
       });
 
       test('network url with some headers', () async {
@@ -551,27 +513,23 @@ void main() {
 
         expect(fakeVideoPlayerPlatform.dataSources[0].uri, 'https://127.0.0.1');
         expect(fakeVideoPlayerPlatform.dataSources[0].formatHint, null);
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].httpHeaders,
-          <String, String>{'Authorization': 'Bearer token'},
-        );
+        expect(fakeVideoPlayerPlatform.dataSources[0].httpHeaders, <String, String>{
+          'Authorization': 'Bearer token',
+        });
       });
 
-      test(
-        'when controller is initialized with invalid url it should throw VideoError',
-        () async {
-          final Uri invalidUrl = Uri.parse('http://testing.com/invalid_url');
+      test('when controller is initialized with invalid url it should throw VideoError', () async {
+        final Uri invalidUrl = Uri.parse('http://testing.com/invalid_url');
 
-          final controller = VideoPlayerController.networkUrl(invalidUrl);
-          addTearDown(controller.dispose);
+        final controller = VideoPlayerController.networkUrl(invalidUrl);
+        addTearDown(controller.dispose);
 
-          late Object error;
-          fakeVideoPlayerPlatform.forceInitError = true;
-          await controller.initialize().catchError((Object e) => error = e);
-          final platformEx = error as PlatformException;
-          expect(platformEx.code, equals('VideoError'));
-        },
-      );
+        late Object error;
+        fakeVideoPlayerPlatform.forceInitError = true;
+        await controller.initialize().catchError((Object e) => error = e);
+        final platformEx = error as PlatformException;
+        expect(platformEx.code, equals('VideoError'));
+      });
 
       test('file', () async {
         final controller = VideoPlayerController.file(File('a.avi'));
@@ -588,11 +546,7 @@ void main() {
 
         final String uri = fakeVideoPlayerPlatform.dataSources[0].uri!;
         expect(uri.startsWith('file:///'), true, reason: 'Actual string: $uri');
-        expect(
-          uri.endsWith('/A%20%231%20Hit.avi'),
-          true,
-          reason: 'Actual string: $uri',
-        );
+        expect(uri.endsWith('/A%20%231%20Hit.avi'), true, reason: 'Actual string: $uri');
       }, skip: kIsWeb /* Web does not support file assets. */);
 
       test('file with headers (m3u8)', () async {
@@ -606,24 +560,20 @@ void main() {
         expect(uri.startsWith('file:///'), true, reason: 'Actual string: $uri');
         expect(uri.endsWith('/a.avi'), true, reason: 'Actual string: $uri');
 
-        expect(
-          fakeVideoPlayerPlatform.dataSources[0].httpHeaders,
-          <String, String>{'Authorization': 'Bearer token'},
-        );
+        expect(fakeVideoPlayerPlatform.dataSources[0].httpHeaders, <String, String>{
+          'Authorization': 'Bearer token',
+        });
       }, skip: kIsWeb /* Web does not support file assets. */);
 
-      test(
-        'successful initialize on controller with error clears error',
-        () async {
-          final controller = VideoPlayerController.network('https://127.0.0.1');
-          fakeVideoPlayerPlatform.forceInitError = true;
-          await controller.initialize().catchError((dynamic e) {});
-          expect(controller.value.hasError, equals(true));
-          fakeVideoPlayerPlatform.forceInitError = false;
-          await controller.initialize();
-          expect(controller.value.hasError, equals(false));
-        },
-      );
+      test('successful initialize on controller with error clears error', () async {
+        final controller = VideoPlayerController.network('https://127.0.0.1');
+        fakeVideoPlayerPlatform.forceInitError = true;
+        await controller.initialize().catchError((dynamic e) {});
+        expect(controller.value.hasError, equals(true));
+        fakeVideoPlayerPlatform.forceInitError = false;
+        await controller.initialize();
+        expect(controller.value.hasError, equals(false));
+      });
 
       test(
         'given controller with error when initialization succeeds it should clear error',
@@ -642,9 +592,7 @@ void main() {
     });
 
     test('contentUri', () async {
-      final controller = VideoPlayerController.contentUri(
-        Uri.parse('content://video'),
-      );
+      final controller = VideoPlayerController.contentUri(Uri.parse('content://video'));
       await controller.initialize();
 
       expect(fakeVideoPlayerPlatform.dataSources[0].uri, 'content://video');
@@ -675,9 +623,7 @@ void main() {
     });
 
     test('play', () async {
-      final controller = VideoPlayerController.networkUrl(
-        Uri.parse('https://127.0.0.1'),
-      );
+      final controller = VideoPlayerController.networkUrl(Uri.parse('https://127.0.0.1'));
       addTearDown(controller.dispose);
 
       await controller.initialize();
@@ -688,10 +634,7 @@ void main() {
 
       // The two last calls will be "play" and then "setPlaybackSpeed". The
       // reason for this is that "play" calls "setPlaybackSpeed" internally.
-      expect(
-        fakeVideoPlayerPlatform.calls[fakeVideoPlayerPlatform.calls.length - 2],
-        'play',
-      );
+      expect(fakeVideoPlayerPlatform.calls[fakeVideoPlayerPlatform.calls.length - 2], 'play');
       expect(fakeVideoPlayerPlatform.calls.last, 'setPlaybackSpeed');
     });
 
@@ -749,6 +692,24 @@ void main() {
     });
 
     group('seekTo', () {
+      test('ignores a pending seek result after disposal', () async {
+        final controller = VideoPlayerController.networkUrl(_localhostUri);
+        addTearDown(controller.dispose);
+        await controller.initialize();
+
+        final seekCompleter = Completer<void>();
+        fakeVideoPlayerPlatform.seekCompleter = seekCompleter;
+        final VideoPlayerValue valueBeforeSeek = controller.value;
+        final Future<void> pendingSeek = controller.seekTo(const Duration(milliseconds: 500));
+        expect(fakeVideoPlayerPlatform.calls.last, 'seekTo');
+
+        await controller.dispose();
+        seekCompleter.complete();
+        await pendingSeek;
+
+        expect(controller.value, valueBeforeSeek);
+      });
+
       test('works', () async {
         final controller = VideoPlayerController.networkUrl(_localhostUri);
         addTearDown(controller.dispose);
@@ -842,22 +803,14 @@ void main() {
     });
 
     group('scrubbing', () {
-      testWidgets('restarts on release if already playing', (
-        WidgetTester tester,
-      ) async {
+      testWidgets('restarts on release if already playing', (WidgetTester tester) async {
         final controller = VideoPlayerController.networkUrl(_localhostUri);
 
         await controller.initialize();
-        final progressWidget = VideoProgressIndicator(
-          controller,
-          allowScrubbing: true,
-        );
+        final progressWidget = VideoProgressIndicator(controller, allowScrubbing: true);
 
         await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: progressWidget,
-          ),
+          Directionality(textDirection: TextDirection.ltr, child: progressWidget),
         );
 
         await controller.play();
@@ -874,22 +827,14 @@ void main() {
         await tester.runAsync(controller.dispose);
       });
 
-      testWidgets('does not restart when dragging to end', (
-        WidgetTester tester,
-      ) async {
+      testWidgets('does not restart when dragging to end', (WidgetTester tester) async {
         final controller = VideoPlayerController.networkUrl(_localhostUri);
 
         await controller.initialize();
-        final progressWidget = VideoProgressIndicator(
-          controller,
-          allowScrubbing: true,
-        );
+        final progressWidget = VideoProgressIndicator(controller, allowScrubbing: true);
 
         await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: progressWidget,
-          ),
+          Directionality(textDirection: TextDirection.ltr, child: progressWidget),
         );
 
         await controller.play();
@@ -958,20 +903,14 @@ void main() {
         await controller.selectAudioTrack('track_2');
 
         // Verify the platform recorded the selection
-        expect(
-          fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId],
-          'track_2',
-        );
+        expect(fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId], 'track_2');
       });
 
       test('selectAudioTrack before initialization throws', () async {
         final controller = VideoPlayerController.networkUrl(_localhostUri);
         addTearDown(controller.dispose);
 
-        expect(
-          () => controller.selectAudioTrack('track_1'),
-          throwsA(isA<StateError>()),
-        );
+        expect(() => controller.selectAudioTrack('track_1'), throwsA(isA<StateError>()));
       });
 
       test('selectAudioTrack with empty track ID', () async {
@@ -981,10 +920,7 @@ void main() {
         await controller.initialize();
         await controller.selectAudioTrack('');
 
-        expect(
-          fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId],
-          '',
-        );
+        expect(fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId], '');
       });
 
       test('multiple track selections update correctly', () async {
@@ -994,16 +930,10 @@ void main() {
         await controller.initialize();
 
         await controller.selectAudioTrack('track_1');
-        expect(
-          fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId],
-          'track_1',
-        );
+        expect(fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId], 'track_1');
 
         await controller.selectAudioTrack('track_3');
-        expect(
-          fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId],
-          'track_3',
-        );
+        expect(fakeVideoPlayerPlatform.selectedAudioTrackIds[controller.playerId], 'track_3');
       });
     });
 
@@ -1114,9 +1044,7 @@ void main() {
 
         // Simulate continuous playback by incrementing in 50ms steps.
         for (var ms = 0; ms <= totalDurationMs; ms += 50) {
-          fakeVideoPlayerPlatform._positions[controller.playerId] = Duration(
-            milliseconds: ms,
-          );
+          fakeVideoPlayerPlatform._positions[controller.playerId] = Duration(milliseconds: ms);
           await Future<void>.delayed(updateInterval);
         }
 
@@ -1137,9 +1065,7 @@ void main() {
         );
 
         await controller.initialize();
-        final List<Caption> captions = (await controller.closedCaptionFile)!
-            .captions
-            .toList();
+        final List<Caption> captions = (await controller.closedCaptionFile)!.captions.toList();
 
         // Check that captions are not in sorted order.
         var isSorted = true;
@@ -1208,97 +1134,91 @@ void main() {
         expect(controller.value.caption.text, 'two');
       });
 
-      test(
-        'works when seeking with captionOffset positive, includes all captions',
-        () async {
-          final controller = VideoPlayerController.networkUrl(
-            _localhostUri,
-            closedCaptionFile: _loadClosedCaption(),
-          );
-          addTearDown(controller.dispose);
+      test('works when seeking with captionOffset positive, includes all captions', () async {
+        final controller = VideoPlayerController.networkUrl(
+          _localhostUri,
+          closedCaptionFile: _loadClosedCaption(),
+        );
+        addTearDown(controller.dispose);
 
-          await controller.initialize();
-          controller.setCaptionOffset(const Duration(milliseconds: 100));
-          expect(controller.value.position, Duration.zero);
-          expect(controller.value.caption.text, '');
+        await controller.initialize();
+        controller.setCaptionOffset(const Duration(milliseconds: 100));
+        expect(controller.value.position, Duration.zero);
+        expect(controller.value.caption.text, '');
 
-          await controller.seekTo(const Duration(milliseconds: 99));
-          expect(controller.value.caption.text, 'one');
+        await controller.seekTo(const Duration(milliseconds: 99));
+        expect(controller.value.caption.text, 'one');
 
-          await controller.seekTo(const Duration(milliseconds: 100));
-          expect(controller.value.caption.text, 'one');
+        await controller.seekTo(const Duration(milliseconds: 100));
+        expect(controller.value.caption.text, 'one');
 
-          await controller.seekTo(const Duration(milliseconds: 101));
-          expect(controller.value.caption.text, '');
+        await controller.seekTo(const Duration(milliseconds: 101));
+        expect(controller.value.caption.text, '');
 
-          await controller.seekTo(const Duration(milliseconds: 150));
-          expect(controller.value.caption.text, '');
+        await controller.seekTo(const Duration(milliseconds: 150));
+        expect(controller.value.caption.text, '');
 
-          await controller.seekTo(const Duration(milliseconds: 200));
-          expect(controller.value.caption.text, 'two');
+        await controller.seekTo(const Duration(milliseconds: 200));
+        expect(controller.value.caption.text, 'two');
 
-          await controller.seekTo(const Duration(milliseconds: 201));
-          expect(controller.value.caption.text, 'two');
+        await controller.seekTo(const Duration(milliseconds: 201));
+        expect(controller.value.caption.text, 'two');
 
-          await controller.seekTo(const Duration(milliseconds: 400));
-          expect(controller.value.caption.text, 'three');
+        await controller.seekTo(const Duration(milliseconds: 400));
+        expect(controller.value.caption.text, 'three');
 
-          await controller.seekTo(const Duration(milliseconds: 500));
-          expect(controller.value.caption.text, 'three');
+        await controller.seekTo(const Duration(milliseconds: 500));
+        expect(controller.value.caption.text, 'three');
 
-          await controller.seekTo(const Duration(milliseconds: 600));
-          expect(controller.value.caption.text, 'five');
+        await controller.seekTo(const Duration(milliseconds: 600));
+        expect(controller.value.caption.text, 'five');
 
-          await controller.seekTo(const Duration(milliseconds: 700));
-          expect(controller.value.caption.text, 'five');
+        await controller.seekTo(const Duration(milliseconds: 700));
+        expect(controller.value.caption.text, 'five');
 
-          await controller.seekTo(const Duration(milliseconds: 800));
-          expect(controller.value.caption.text, '');
-        },
-      );
+        await controller.seekTo(const Duration(milliseconds: 800));
+        expect(controller.value.caption.text, '');
+      });
 
-      test(
-        'works when seeking with captionOffset negative, includes all captions',
-        () async {
-          final controller = VideoPlayerController.networkUrl(
-            _localhostUri,
-            closedCaptionFile: _loadClosedCaption(),
-          );
-          addTearDown(controller.dispose);
+      test('works when seeking with captionOffset negative, includes all captions', () async {
+        final controller = VideoPlayerController.networkUrl(
+          _localhostUri,
+          closedCaptionFile: _loadClosedCaption(),
+        );
+        addTearDown(controller.dispose);
 
-          await controller.initialize();
-          controller.setCaptionOffset(const Duration(milliseconds: -100));
-          expect(controller.value.position, Duration.zero);
-          expect(controller.value.caption.text, '');
+        await controller.initialize();
+        controller.setCaptionOffset(const Duration(milliseconds: -100));
+        expect(controller.value.position, Duration.zero);
+        expect(controller.value.caption.text, '');
 
-          await controller.seekTo(const Duration(milliseconds: 100));
-          expect(controller.value.caption.text, '');
+        await controller.seekTo(const Duration(milliseconds: 100));
+        expect(controller.value.caption.text, '');
 
-          await controller.seekTo(const Duration(milliseconds: 200));
-          expect(controller.value.caption.text, 'one');
+        await controller.seekTo(const Duration(milliseconds: 200));
+        expect(controller.value.caption.text, 'one');
 
-          await controller.seekTo(const Duration(milliseconds: 250));
-          expect(controller.value.caption.text, 'one');
+        await controller.seekTo(const Duration(milliseconds: 250));
+        expect(controller.value.caption.text, 'one');
 
-          await controller.seekTo(const Duration(milliseconds: 300));
-          expect(controller.value.caption.text, 'one');
+        await controller.seekTo(const Duration(milliseconds: 300));
+        expect(controller.value.caption.text, 'one');
 
-          await controller.seekTo(const Duration(milliseconds: 301));
-          expect(controller.value.caption.text, '');
+        await controller.seekTo(const Duration(milliseconds: 301));
+        expect(controller.value.caption.text, '');
 
-          await controller.seekTo(const Duration(milliseconds: 400));
-          expect(controller.value.caption.text, 'two');
+        await controller.seekTo(const Duration(milliseconds: 400));
+        expect(controller.value.caption.text, 'two');
 
-          await controller.seekTo(const Duration(milliseconds: 500));
-          expect(controller.value.caption.text, 'two');
+        await controller.seekTo(const Duration(milliseconds: 500));
+        expect(controller.value.caption.text, 'two');
 
-          await controller.seekTo(const Duration(milliseconds: 600));
-          expect(controller.value.caption.text, 'three');
+        await controller.seekTo(const Duration(milliseconds: 600));
+        expect(controller.value.caption.text, 'three');
 
-          await controller.seekTo(const Duration(milliseconds: 700));
-          expect(controller.value.caption.text, 'three');
-        },
-      );
+        await controller.seekTo(const Duration(milliseconds: 700));
+        expect(controller.value.caption.text, 'three');
+      });
 
       test('setClosedCaptionFile loads caption file', () async {
         final controller = VideoPlayerController.networkUrl(_localhostUri);
@@ -1433,16 +1353,14 @@ void main() {
         expect(
           controller.value.caption.text,
           '',
-          reason:
-              'Should not find caption one millisecond past end time (201ms)',
+          reason: 'Should not find caption one millisecond past end time (201ms)',
         );
 
         await controller.seekTo(const Duration(milliseconds: 801));
         expect(
           controller.value.caption.text,
           '',
-          reason:
-              'Should not find caption one millisecond past end time (801ms)',
+          reason: 'Should not find caption one millisecond past end time (801ms)',
         );
       });
 
@@ -1499,9 +1417,7 @@ void main() {
       test('binary search works with single caption', () async {
         final controller = VideoPlayerController.networkUrl(
           _localhostUri,
-          closedCaptionFile: Future<ClosedCaptionFile>.value(
-            _SingleCaptionFile(),
-          ),
+          closedCaptionFile: Future<ClosedCaptionFile>.value(_SingleCaptionFile()),
         );
         addTearDown(controller.dispose);
 
@@ -1533,11 +1449,7 @@ void main() {
 
         // At end
         await controller.seekTo(const Duration(milliseconds: 200));
-        expect(
-          controller.value.caption.text,
-          'only',
-          reason: 'Should find single caption at end',
-        );
+        expect(controller.value.caption.text, 'only', reason: 'Should find single caption at end');
 
         // After caption
         await controller.seekTo(const Duration(milliseconds: 201));
@@ -1551,9 +1463,7 @@ void main() {
       test('binary search handles overlapping captions', () async {
         final controller = VideoPlayerController.networkUrl(
           _localhostUri,
-          closedCaptionFile: Future<ClosedCaptionFile>.value(
-            _OverlappingCaptionFile(),
-          ),
+          closedCaptionFile: Future<ClosedCaptionFile>.value(_OverlappingCaptionFile()),
         );
         addTearDown(controller.dispose);
 
@@ -1561,11 +1471,7 @@ void main() {
 
         // In first caption only
         await controller.seekTo(const Duration(milliseconds: 100));
-        expect(
-          controller.value.caption.text,
-          'first',
-          reason: 'Should find first caption',
-        );
+        expect(controller.value.caption.text, 'first', reason: 'Should find first caption');
 
         // In overlapping region - binary search should find one of them
         // (the exact one depends on sort order, but it should find something)
@@ -1579,23 +1485,37 @@ void main() {
 
         // In second caption only
         await controller.seekTo(const Duration(milliseconds: 350));
-        expect(
-          controller.value.caption.text,
-          'second',
-          reason: 'Should find second caption',
-        );
+        expect(controller.value.caption.text, 'second', reason: 'Should find second caption');
 
         // After all captions
         await controller.seekTo(const Duration(milliseconds: 401));
-        expect(
-          controller.value.caption.text,
-          '',
-          reason: 'Should return empty after all captions',
-        );
+        expect(controller.value.caption.text, '', reason: 'Should return empty after all captions');
       });
     });
 
     group('Platform callbacks', () {
+      testWidgets('ignores a pending completion seek result after disposal', (
+        WidgetTester tester,
+      ) async {
+        final controller = VideoPlayerController.networkUrl(_localhostUri);
+        addTearDown(controller.dispose);
+        await controller.initialize();
+
+        final seekCompleter = Completer<void>();
+        fakeVideoPlayerPlatform.seekCompleter = seekCompleter;
+        fakeVideoPlayerPlatform.streams[controller.playerId]!.add(
+          VideoEvent(eventType: VideoEventType.completed),
+        );
+        await tester.pump();
+        expect(fakeVideoPlayerPlatform.calls.last, 'seekTo');
+        final VideoPlayerValue valueBeforeDisposal = controller.value;
+
+        await tester.runAsync(controller.dispose);
+        seekCompleter.complete();
+        await tester.pump();
+        expect(controller.value, valueBeforeDisposal);
+      });
+
       testWidgets('playing completed', (WidgetTester tester) async {
         final controller = VideoPlayerController.networkUrl(_localhostUri);
 
@@ -1608,9 +1528,7 @@ void main() {
         final StreamController<VideoEvent> fakeVideoEventStream =
             fakeVideoPlayerPlatform.streams[controller.playerId]!;
 
-        fakeVideoEventStream.add(
-          VideoEvent(eventType: VideoEventType.completed),
-        );
+        fakeVideoEventStream.add(VideoEvent(eventType: VideoEventType.completed));
         await tester.pumpAndSettle();
 
         expect(controller.value.isPlaying, isFalse);
@@ -1626,19 +1544,13 @@ void main() {
             fakeVideoPlayerPlatform.streams[controller.playerId]!;
 
         fakeVideoEventStream.add(
-          VideoEvent(
-            eventType: VideoEventType.isPlayingStateUpdate,
-            isPlaying: true,
-          ),
+          VideoEvent(eventType: VideoEventType.isPlayingStateUpdate, isPlaying: true),
         );
         await tester.pumpAndSettle();
         expect(controller.value.isPlaying, isTrue);
 
         fakeVideoEventStream.add(
-          VideoEvent(
-            eventType: VideoEventType.isPlayingStateUpdate,
-            isPlaying: false,
-          ),
+          VideoEvent(eventType: VideoEventType.isPlayingStateUpdate, isPlaying: false),
         );
         await tester.pumpAndSettle();
         expect(controller.value.isPlaying, isFalse);
@@ -1654,9 +1566,7 @@ void main() {
         final StreamController<VideoEvent> fakeVideoEventStream =
             fakeVideoPlayerPlatform.streams[controller.playerId]!;
 
-        fakeVideoEventStream.add(
-          VideoEvent(eventType: VideoEventType.bufferingStart),
-        );
+        fakeVideoEventStream.add(VideoEvent(eventType: VideoEventType.bufferingStart));
         await tester.pumpAndSettle();
         expect(controller.value.isBuffering, isTrue);
 
@@ -1676,9 +1586,7 @@ void main() {
           DurationRange(bufferStart, bufferEnd).toString(),
         );
 
-        fakeVideoEventStream.add(
-          VideoEvent(eventType: VideoEventType.bufferingEnd),
-        );
+        fakeVideoEventStream.add(VideoEvent(eventType: VideoEventType.bufferingEnd));
         await tester.pumpAndSettle();
         expect(controller.value.isBuffering, isFalse);
         await tester.runAsync(controller.dispose);
@@ -1717,14 +1625,8 @@ void main() {
       await intervalUpdateCompleter.future;
 
       // Verify that the intervals between updates are approximately correct
-      expect(
-        positions[1] - positions[0],
-        greaterThanOrEqualTo(updatesInterval),
-      );
-      expect(
-        positions[2] - positions[1],
-        greaterThanOrEqualTo(updatesInterval),
-      );
+      expect(positions[1] - positions[0], greaterThanOrEqualTo(updatesInterval));
+      expect(positions[2] - positions[1], greaterThanOrEqualTo(updatesInterval));
     });
 
     group('DurationRange', () {
@@ -1797,16 +1699,9 @@ void main() {
         const duration = Duration(seconds: 5);
         const size = Size(400, 300);
         const position = Duration(seconds: 1);
-        const caption = Caption(
-          text: 'foo',
-          number: 0,
-          start: Duration.zero,
-          end: Duration.zero,
-        );
+        const caption = Caption(text: 'foo', number: 0, start: Duration.zero, end: Duration.zero);
         const captionOffset = Duration(milliseconds: 250);
-        final buffered = <DurationRange>[
-          DurationRange(Duration.zero, const Duration(seconds: 4)),
-        ];
+        final buffered = <DurationRange>[DurationRange(Duration.zero, const Duration(seconds: 4))];
         const isInitialized = true;
         const isPlaying = true;
         const isLooping = true;
@@ -1841,10 +1736,14 @@ void main() {
           'isPlaying: true, '
           'isLooping: true, '
           'isBuffering: true, '
+          'isPictureInPictureActive: false, '
           'volume: 0.5, '
           'playbackSpeed: 1.5, '
           'errorDescription: null, '
-          'isCompleted: false),',
+          'isCompleted: false, '
+          'preventsDisplaySleepDuringVideoPlayback: true, '
+          'isLive: false, '
+          'liveOffset: 0:00:00.000000),',
         );
       });
 
@@ -1857,25 +1756,19 @@ void main() {
         });
         test('errorDescription is not persisted when copy with null', () {
           const original = VideoPlayerValue.erroneous('error');
-          final VideoPlayerValue copy = original.copyWith(
-            errorDescription: null,
-          );
+          final VideoPlayerValue copy = original.copyWith(errorDescription: null);
 
           expect(copy.errorDescription, null);
         });
         test('errorDescription is changed when copy with another error', () {
           const original = VideoPlayerValue.erroneous('error');
-          final VideoPlayerValue copy = original.copyWith(
-            errorDescription: 'new error',
-          );
+          final VideoPlayerValue copy = original.copyWith(errorDescription: 'new error');
 
           expect(copy.errorDescription, 'new error');
         });
         test('errorDescription is changed when copy with error', () {
           const original = VideoPlayerValue.uninitialized();
-          final VideoPlayerValue copy = original.copyWith(
-            errorDescription: 'new error',
-          );
+          final VideoPlayerValue copy = original.copyWith(errorDescription: 'new error');
 
           expect(copy.errorDescription, 'new error');
         });
@@ -1892,10 +1785,7 @@ void main() {
         });
 
         test('no size -> 1.0', () {
-          const value = VideoPlayerValue(
-            isInitialized: true,
-            duration: Duration(seconds: 1),
-          );
+          const value = VideoPlayerValue(isInitialized: true, duration: Duration(seconds: 1));
           expect(value.aspectRatio, 1.0);
         });
 
@@ -1940,6 +1830,22 @@ void main() {
         expect(controller.videoPlayerOptions!.mixWithOthers, true);
       });
 
+      test('setPreventsDisplaySleepDuringVideoPlayback', () async {
+        final controller = VideoPlayerController.networkUrl(_localhostUri);
+        addTearDown(controller.dispose);
+
+        await controller.initialize();
+        expect(controller.value.preventsDisplaySleepDuringVideoPlayback, true);
+
+        await controller.setPreventsDisplaySleepDuringVideoPlayback(false);
+        expect(controller.value.preventsDisplaySleepDuringVideoPlayback, false);
+
+        expect(
+          fakeVideoPlayerPlatform.calls.contains('setPreventsDisplaySleepDuringVideoPlayback'),
+          true,
+        );
+      });
+
       test('true allowBackgroundPlayback continues playback', () async {
         final controller = VideoPlayerController.networkUrl(
           _localhostUri,
@@ -1949,10 +1855,7 @@ void main() {
 
         await controller.initialize();
         await controller.play();
-        verifyPlayStateRespondsToLifecycle(
-          controller,
-          shouldPlayInBackground: true,
-        );
+        verifyPlayStateRespondsToLifecycle(controller, shouldPlayInBackground: true);
       });
 
       test('false allowBackgroundPlayback pauses playback', () async {
@@ -1964,10 +1867,7 @@ void main() {
 
         await controller.initialize();
         await controller.play();
-        verifyPlayStateRespondsToLifecycle(
-          controller,
-          shouldPlayInBackground: false,
-        );
+        verifyPlayStateRespondsToLifecycle(controller, shouldPlayInBackground: false);
       });
     });
 
@@ -2040,10 +1940,7 @@ void main() {
             isCompletedTest();
             if (!hasLooped) {
               fakeVideoEventStream.add(
-                VideoEvent(
-                  eventType: VideoEventType.isPlayingStateUpdate,
-                  isPlaying: true,
-                ),
+                VideoEvent(eventType: VideoEventType.isPlayingStateUpdate, isPlaying: true),
               );
               hasLooped = !hasLooped;
             }
@@ -2069,9 +1966,7 @@ void main() {
 
       final void Function() isCompletedTest = expectAsync0(() {});
 
-      controller.value = controller.value.copyWith(
-        duration: const Duration(seconds: 10),
-      );
+      controller.value = controller.value.copyWith(duration: const Duration(seconds: 10));
 
       controller.addListener(() async {
         if (currentIsCompleted != controller.value.isCompleted) {
@@ -2089,20 +1984,293 @@ void main() {
       await controller.seekTo(const Duration(seconds: 20));
     });
   });
+
+  group('video tracks', () {
+    test('isVideoTrackSupportAvailable returns platform value', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      await controller.initialize();
+
+      expect(controller.isVideoTrackSupportAvailable(), true);
+    });
+
+    test('getVideoTracks returns empty list when not initialized', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+
+      final List<VideoTrack> tracks = await controller.getVideoTracks();
+
+      expect(tracks, isEmpty);
+    });
+
+    test('getVideoTracks returns tracks from platform', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      await controller.initialize();
+
+      fakeVideoPlayerPlatform
+          .setVideoTracksForPlayer(controller.playerId, <platform_interface.VideoTrack>[
+            const platform_interface.VideoTrack(
+              id: '0_0',
+              isSelected: true,
+              label: '1080p',
+              bitrate: 5000000,
+              width: 1920,
+              height: 1080,
+            ),
+            const platform_interface.VideoTrack(
+              id: '0_1',
+              isSelected: false,
+              label: '720p',
+              bitrate: 2500000,
+              width: 1280,
+              height: 720,
+            ),
+          ]);
+
+      final List<VideoTrack> tracks = await controller.getVideoTracks();
+
+      expect(tracks.length, 2);
+      expect(tracks[0].id, '0_0');
+      expect(tracks[0].label, '1080p');
+      expect(tracks[0].isSelected, true);
+      expect(tracks[0].bitrate, 5000000);
+      expect(tracks[1].id, '0_1');
+      expect(tracks[1].label, '720p');
+      expect(fakeVideoPlayerPlatform.calls, contains('getVideoTracks'));
+    });
+
+    test('getVideoTracks preserves null labels from platform', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      await controller.initialize();
+
+      fakeVideoPlayerPlatform.setVideoTracksForPlayer(
+        controller.playerId,
+        <platform_interface.VideoTrack>[
+          const platform_interface.VideoTrack(id: '0_0', isSelected: true, bitrate: 5000000),
+        ],
+      );
+
+      final List<VideoTrack> tracks = await controller.getVideoTracks();
+
+      expect(tracks.single.label, isNull);
+    });
+
+    test('selectVideoTrack calls platform with track', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      await controller.initialize();
+
+      const track = VideoTrack(id: '0_1', isSelected: false, label: '720p', bitrate: 2500000);
+      await controller.selectVideoTrack(track);
+
+      expect(fakeVideoPlayerPlatform.calls, contains('selectVideoTrack'));
+    });
+
+    test('selectVideoTrack with null enables auto quality', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      await controller.initialize();
+
+      await controller.selectVideoTrack(null);
+
+      expect(fakeVideoPlayerPlatform.calls, contains('selectVideoTrack'));
+    });
+
+    test('selectVideoTrack does nothing when not initialized', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+
+      await controller.selectVideoTrack(null);
+
+      expect(fakeVideoPlayerPlatform.calls, isNot(contains('selectVideoTrack')));
+    });
+  });
+
+  // The position timer reads the position every 100 ms but the duration and
+  // live offset only on the first tick after play or a seek, then about once a
+  // second. These use real time: the throttle is measured with a Stopwatch,
+  // which fake async does not move.
+  group('duration and live offset refresh', () {
+    late _RefreshCountingPlatform platform;
+
+    setUp(() {
+      platform = _RefreshCountingPlatform();
+      fakeVideoPlayerPlatform = platform;
+      VideoPlayerPlatform.instance = platform;
+    });
+
+    Future<void> wait(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
+
+    Future<VideoPlayerController> start({required bool live}) async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      fakeVideoPlayerPlatform.durations[controller.playerId] = const Duration(seconds: 60);
+      if (live) {
+        fakeVideoPlayerPlatform.liveOffsets[controller.playerId] = const Duration(seconds: 20);
+      }
+      await controller.play();
+      return controller;
+    }
+
+    test('live: read about once a second, not on every tick', () async {
+      final VideoPlayerController controller = await start(live: true);
+      await wait(3050);
+      await controller.pause();
+
+      final int id = controller.playerId;
+      // About 30 position ticks, but only the first tick and then about 1, 2
+      // and 3 seconds in.
+      expect(platform.positionReads(id), inInclusiveRange(20, 31));
+      expect(platform.durationReads(id), inInclusiveRange(3, 4));
+      expect(platform.liveOffsetReads(id), platform.durationReads(id));
+      expect(platform.firstDurationRead[id], lessThan(const Duration(milliseconds: 400)));
+      expect(controller.value.isLive, isTrue);
+      expect(controller.value.liveOffset, const Duration(seconds: 20));
+      expect(controller.value.duration, const Duration(seconds: 60));
+    });
+
+    test('a seek is followed by a read on the next tick', () async {
+      final VideoPlayerController controller = await start(live: true);
+      await wait(450); // First read done; the next is not due for a while.
+      final int before = platform.durationReads(controller.playerId);
+
+      await controller.seekTo(const Duration(seconds: 10));
+      await wait(250);
+
+      expect(platform.durationReads(controller.playerId), before + 1);
+    });
+
+    test('play is followed by a read on the first tick', () async {
+      final VideoPlayerController controller = await start(live: true);
+      await wait(450);
+      await controller.pause();
+      final int before = platform.durationReads(controller.playerId);
+
+      await controller.play();
+      await wait(250);
+
+      expect(platform.durationReads(controller.playerId), before + 1);
+    });
+
+    test('recording: a change in duration is still picked up', () async {
+      final VideoPlayerController controller = await start(live: false);
+      await wait(300);
+      expect(controller.value.isLive, isFalse);
+      expect(controller.value.duration, const Duration(seconds: 60));
+
+      fakeVideoPlayerPlatform.durations[controller.playerId] = const Duration(seconds: 90);
+      await wait(1200);
+
+      expect(controller.value.duration, const Duration(seconds: 90));
+    });
+
+    test('live: a position past the window is neither clamped nor completed', () async {
+      final VideoPlayerController controller = await start(live: true);
+      await wait(150);
+      await controller.seekTo(const Duration(seconds: 50));
+      // The window shrinks under the position, as it does between refreshes.
+      fakeVideoPlayerPlatform.durations[controller.playerId] = const Duration(seconds: 30);
+      await wait(1200);
+
+      expect(controller.value.duration, const Duration(seconds: 30));
+      expect(controller.value.position, const Duration(seconds: 50));
+      expect(controller.value.isCompleted, isFalse);
+    });
+
+    test('live: play at the end of the window does not rewind', () async {
+      final VideoPlayerController controller = await start(live: true);
+      await wait(150);
+      await controller.seekTo(const Duration(seconds: 60));
+      await controller.pause();
+      fakeVideoPlayerPlatform.calls.clear();
+
+      await controller.play();
+
+      expect(fakeVideoPlayerPlatform.calls, isNot(contains('seekTo')));
+      expect(controller.value.position, const Duration(seconds: 60));
+    });
+
+    test('a platform without live offset counts as not live', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      addTearDown(controller.dispose);
+      VideoPlayerPlatform.instance = _NoLiveOffsetPlatform()..nextPlayerId = 2000;
+      await controller.initialize();
+      await controller.play();
+      await wait(250);
+
+      expect(controller.value.isLive, isFalse);
+      expect(controller.value.liveOffset, Duration.zero);
+    });
+  });
+
+  group('picture in picture', () {
+    test('platform events set isPictureInPictureActive', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final StreamController<VideoEvent> events =
+          fakeVideoPlayerPlatform.streams[controller.playerId]!;
+
+      events.add(VideoEvent(eventType: VideoEventType.startingPictureInPicture));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.value.isPictureInPictureActive, isTrue);
+
+      events.add(VideoEvent(eventType: VideoEventType.stoppedPictureInPicture));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.value.isPictureInPictureActive, isFalse);
+    });
+
+    test('going to the background while in picture in picture keeps playing', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.play();
+      fakeVideoPlayerPlatform.streams[controller.playerId]!.add(
+        VideoEvent(eventType: VideoEventType.startingPictureInPicture),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      verifyPlayStateRespondsToLifecycle(controller, shouldPlayInBackground: true);
+    });
+
+    test('calls reach the platform once initialized', () async {
+      final controller = VideoPlayerController.networkUrl(_localhostUri);
+      addTearDown(controller.dispose);
+
+      await controller.startPictureInPicture();
+      expect(fakeVideoPlayerPlatform.calls, isNot(contains('startPictureInPicture')));
+
+      await controller.initialize();
+      expect(await controller.isPictureInPictureSupported(), isTrue);
+      await controller.setPictureInPictureOverlayRect(rect: const Rect.fromLTWH(0, 0, 160, 90));
+      await controller.setAutomaticallyStartPictureInPicture(
+        enableStartPictureInPictureAutomaticallyFromInline: true,
+      );
+      await controller.startPictureInPicture();
+      await controller.stopPictureInPicture();
+
+      expect(
+        fakeVideoPlayerPlatform.calls,
+        containsAllInOrder(<String>[
+          'isPictureInPictureSupported',
+          'setPictureInPictureOverlayRect',
+          'setAutomaticallyStartPictureInPicture',
+          'startPictureInPicture',
+          'stopPictureInPicture',
+        ]),
+      );
+    });
+  });
 }
 
 class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   Completer<bool> initialized = Completer<bool>();
+  Completer<void>? seekCompleter;
   List<String> calls = <String>[];
   List<DataSource> dataSources = <DataSource>[];
   List<VideoViewType> viewTypes = <VideoViewType>[];
-  final Map<int, StreamController<VideoEvent>> streams =
-      <int, StreamController<VideoEvent>>{};
+  final Map<int, StreamController<VideoEvent>> streams = <int, StreamController<VideoEvent>>{};
+  List<VideoPlayerOptions?> videoPlayerOptions = <VideoPlayerOptions?>[];
   bool forceInitError = false;
   int nextPlayerId = 0;
   final Map<int, Duration> _positions = <int, Duration>{};
-  final Map<int, VideoPlayerWebOptions> webOptions =
-      <int, VideoPlayerWebOptions>{};
+  final Map<int, VideoPlayerWebOptions> webOptions = <int, VideoPlayerWebOptions>{};
 
   @override
   Future<int?> create(DataSource dataSource) async {
@@ -2110,12 +2278,7 @@ class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
     final stream = StreamController<VideoEvent>();
     streams[nextPlayerId] = stream;
     if (forceInitError) {
-      stream.addError(
-        PlatformException(
-          code: 'VideoError',
-          message: 'Video player had error XYZ',
-        ),
-      );
+      stream.addError(PlatformException(code: 'VideoError', message: 'Video player had error XYZ'));
     } else {
       stream.add(
         VideoEvent(
@@ -2135,12 +2298,7 @@ class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
     final stream = StreamController<VideoEvent>();
     streams[nextPlayerId] = stream;
     if (forceInitError) {
-      stream.addError(
-        PlatformException(
-          code: 'VideoError',
-          message: 'Video player had error XYZ',
-        ),
-      );
+      stream.addError(PlatformException(code: 'VideoError', message: 'Video player had error XYZ'));
     } else {
       stream.add(
         VideoEvent(
@@ -2152,6 +2310,7 @@ class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
     }
     dataSources.add(options.dataSource);
     viewTypes.add(options.viewType);
+    videoPlayerOptions.add(options.videoPlayerOptions);
     return nextPlayerId++;
   }
 
@@ -2187,9 +2346,58 @@ class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
     return _positions[playerId] ?? Duration.zero;
   }
 
+  /// What [getDuration] answers; the duration sent with the initialized event
+  /// when not set.
+  final Map<int, Duration> durations = <int, Duration>{};
+
+  /// What [getLiveOffset] answers; null, which means "not live", when not set.
+  final Map<int, Duration?> liveOffsets = <int, Duration?>{};
+
+  // Not added to [calls]: the position timer reads these on its own, so they
+  // would get in the way of tests that check the last call.
+  @override
+  Future<Duration> getDuration(int playerId) async {
+    return durations[playerId] ?? const Duration(seconds: 1);
+  }
+
+  @override
+  Future<Duration?> getLiveOffset(int playerId) async {
+    return liveOffsets[playerId];
+  }
+
+  @override
+  Future<bool> isPictureInPictureSupported() async {
+    calls.add('isPictureInPictureSupported');
+    return true;
+  }
+
+  @override
+  Future<void> setAutomaticallyStartPictureInPicture({
+    required int playerId,
+    required bool enableStartPictureInPictureAutomaticallyFromInline,
+  }) async {
+    calls.add('setAutomaticallyStartPictureInPicture');
+  }
+
+  @override
+  Future<void> setPictureInPictureOverlayRect({required int playerId, required Rect rect}) async {
+    calls.add('setPictureInPictureOverlayRect');
+  }
+
+  @override
+  Future<void> startPictureInPicture(int playerId) async {
+    calls.add('startPictureInPicture');
+  }
+
+  @override
+  Future<void> stopPictureInPicture(int playerId) async {
+    calls.add('stopPictureInPicture');
+  }
+
   @override
   Future<void> seekTo(int playerId, Duration position) async {
     calls.add('seekTo');
+    await seekCompleter?.future;
     _positions[playerId] = position;
   }
 
@@ -2214,15 +2422,20 @@ class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   }
 
   @override
+  Future<void> setPreventsDisplaySleepDuringVideoPlayback(
+    int playerId,
+    bool preventsDisplaySleepDuringVideoPlayback,
+  ) async {
+    calls.add('setPreventsDisplaySleepDuringVideoPlayback');
+  }
+
+  @override
   Widget buildView(int playerId) {
     return Texture(textureId: playerId);
   }
 
   @override
-  Future<void> setWebOptions(
-    int playerId,
-    VideoPlayerWebOptions options,
-  ) async {
+  Future<void> setWebOptions(int playerId, VideoPlayerWebOptions options) async {
     if (!kIsWeb) {
       throw UnimplementedError('setWebOptions() is only available in the web.');
     }
@@ -2230,10 +2443,31 @@ class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
     webOptions[playerId] = options;
   }
 
+  // Video track selection support
+  final Map<int, List<platform_interface.VideoTrack>> _videoTracks =
+      <int, List<platform_interface.VideoTrack>>{};
+  void setVideoTracksForPlayer(int playerId, List<platform_interface.VideoTrack> tracks) {
+    _videoTracks[playerId] = tracks;
+  }
+
   @override
-  Future<List<platform_interface.VideoAudioTrack>> getAudioTracks(
-    int playerId,
-  ) async {
+  Future<List<platform_interface.VideoTrack>> getVideoTracks(int playerId) async {
+    calls.add('getVideoTracks');
+    return _videoTracks[playerId] ?? <platform_interface.VideoTrack>[];
+  }
+
+  @override
+  Future<void> selectVideoTrack(int playerId, platform_interface.VideoTrack? track) async {
+    calls.add('selectVideoTrack');
+  }
+
+  @override
+  bool isVideoTrackSupportAvailable() {
+    return true;
+  }
+
+  @override
+  Future<List<platform_interface.VideoAudioTrack>> getAudioTracks(int playerId) async {
     calls.add('getAudioTracks');
     return <platform_interface.VideoAudioTrack>[
       const platform_interface.VideoAudioTrack(
@@ -2275,4 +2509,58 @@ class FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   }
 
   final Map<int, String> selectedAudioTrackIds = <int, String>{};
+}
+
+class _NoLiveOffsetPlatform extends FakeVideoPlayerPlatform {
+  @override
+  Future<Duration?> getLiveOffset(int playerId) {
+    throw UnimplementedError('getLiveOffset() has not been implemented.');
+  }
+}
+
+/// Counts the position timer's reads per player.
+///
+/// Per player because controllers that earlier tests left playing keep
+/// ticking against whichever platform is current; numbering from 1000 keeps
+/// their ids apart from the ones handed out here.
+class _RefreshCountingPlatform extends FakeVideoPlayerPlatform {
+  _RefreshCountingPlatform() {
+    nextPlayerId = 1000;
+  }
+
+  final Map<int, int> _positionReads = <int, int>{};
+  final Map<int, int> _durationReads = <int, int>{};
+  final Map<int, int> _liveOffsetReads = <int, int>{};
+  final Map<int, Duration> firstDurationRead = <int, Duration>{};
+  final Stopwatch _clock = Stopwatch()..start();
+
+  int positionReads(int playerId) => _positionReads[playerId] ?? 0;
+  int durationReads(int playerId) => _durationReads[playerId] ?? 0;
+  int liveOffsetReads(int playerId) => _liveOffsetReads[playerId] ?? 0;
+
+  @override
+  Future<void> play(int playerId) {
+    // Time the first read from play, not from when the platform was made.
+    _clock.reset();
+    return super.play(playerId);
+  }
+
+  @override
+  Future<Duration> getPosition(int playerId) {
+    _positionReads.update(playerId, (int n) => n + 1, ifAbsent: () => 1);
+    return super.getPosition(playerId);
+  }
+
+  @override
+  Future<Duration> getDuration(int playerId) {
+    _durationReads.update(playerId, (int n) => n + 1, ifAbsent: () => 1);
+    firstDurationRead.putIfAbsent(playerId, () => _clock.elapsed);
+    return super.getDuration(playerId);
+  }
+
+  @override
+  Future<Duration?> getLiveOffset(int playerId) {
+    _liveOffsetReads.update(playerId, (int n) => n + 1, ifAbsent: () => 1);
+    return super.getLiveOffset(playerId);
+  }
 }
